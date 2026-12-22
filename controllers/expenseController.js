@@ -1,17 +1,8 @@
 const Expense = require('../models/Expense');
 const ExpenseCategory = require('../models/ExpenseCategory');
 const ExpenseDepartment = require('../models/ExpenseDepartment');
-const AuditLog = require('../models/AuditLog');
 const sendResponse = require('../utils/response');
-
-const createAudit = async (expenseId, action, details, user) => {
-  await AuditLog.create({
-    clientId: expenseId,
-    action,
-    details,
-    user: user || 'Core Team'
-  });
-};
+const { write } = require('../utils/expenseWrite');
 
 const canAccessAllExpenses = (user) => {
   if (!user) return false;
@@ -60,7 +51,7 @@ exports.getExpenses = async (req, res) => {
       Expense.find(query)
         .populate('clientId', 'companyName')
         .populate('createdBy', 'username')
-        .sort({ date: -1 })
+        .sort({ date: -1, _id: -1 })
         .skip(skip)
         .limit(parseInt(limit)),
       Expense.countDocuments(query)
@@ -96,140 +87,7 @@ exports.getExpenseById = async (req, res) => {
   }
 };
 
-exports.createExpense = async (req, res) => {
-  try {
-    const { description, amount, currency, exchangeRate, category, department, paymentMethod, clientId, notes, date, status } = req.body;
-    const canViewAll = canAccessAllExpenses(req.user);
-
-    // Auto-save category if new
-    if (category) {
-      const exists = await ExpenseCategory.findOne({ name: category });
-      if (!exists) {
-        await ExpenseCategory.create({ name: category, createdBy: req.user?._id });
-      }
-    }
-
-    // Auto-save department if new
-    if (department) {
-      const deptExists = await ExpenseDepartment.findOne({ name: department });
-      if (!deptExists) {
-        await ExpenseDepartment.create({ name: department, createdBy: req.user?._id });
-      }
-    }
-
-    const expense = await Expense.create({
-      date: date || new Date(),
-      description,
-      amount,
-      currency: currency || 'MMK',
-      exchangeRate: exchangeRate || 0,
-      category,
-      department,
-      paymentMethod,
-      clientId: clientId || undefined,
-      notes,
-      status: canViewAll ? (status || 'Pending') : 'Pending',
-      createdBy: req.user?._id
-    });
-
-    const populated = await expense.populate([
-      { path: 'clientId', select: 'companyName' },
-      { path: 'createdBy', select: 'username' }
-    ]);
-
-    await createAudit(expense._id, 'EXPENSE_CREATED', { description, amount, category }, req.user?.username);
-
-    sendResponse(res, 201, true, 'Expense created successfully', populated);
-  } catch (error) {
-    console.error('Error in createExpense:', error);
-    sendResponse(res, 500, false, error.message);
-  }
-};
-
-exports.updateExpense = async (req, res) => {
-  try {
-    const { description, amount, currency, exchangeRate, category, department, paymentMethod, clientId, notes, date, status } = req.body;
-
-    const existing = await Expense.findById(req.params.id);
-    if (!existing) return sendResponse(res, 404, false, 'Expense not found');
-
-    const canViewAll = canAccessAllExpenses(req.user);
-    const creatorId = existing.createdBy?.toString();
-    const isOwner = creatorId && creatorId === req.user._id.toString();
-
-    if (!canViewAll && !isOwner) {
-      return sendResponse(res, 403, false, 'Forbidden: You can only update your own expenses');
-    }
-
-    // Auto-save category if new
-    if (category) {
-      const exists = await ExpenseCategory.findOne({ name: category });
-      if (!exists) {
-        await ExpenseCategory.create({ name: category, createdBy: req.user?._id });
-      }
-    }
-
-    // Auto-save department if new
-    if (department) {
-      const deptExists = await ExpenseDepartment.findOne({ name: department });
-      if (!deptExists) {
-        await ExpenseDepartment.create({ name: department, createdBy: req.user?._id });
-      }
-    }
-
-    const expense = await Expense.findByIdAndUpdate(
-      req.params.id,
-      {
-        date,
-        description,
-        amount,
-        currency,
-        exchangeRate,
-        category,
-        department,
-        paymentMethod,
-        clientId: clientId || undefined,
-        notes,
-        status: canViewAll ? (status || existing.status) : existing.status
-      },
-      { new: true, runValidators: true }
-    )
-      .populate('clientId', 'companyName')
-      .populate('createdBy', 'username');
-
-    if (!expense) return sendResponse(res, 404, false, 'Expense not found');
-
-    await createAudit(expense._id, 'EXPENSE_UPDATED', { description, amount, category }, req.user?.username);
-
-    sendResponse(res, 200, true, 'Expense updated successfully', expense);
-  } catch (error) {
-    console.error('Error in updateExpense:', error);
-    sendResponse(res, 500, false, error.message);
-  }
-};
-
-exports.deleteExpense = async (req, res) => {
-  try {
-    const existing = await Expense.findById(req.params.id);
-    if (!existing) return sendResponse(res, 404, false, 'Expense not found');
-
-    const canViewAll = canAccessAllExpenses(req.user);
-    const creatorId = existing.createdBy?.toString();
-    const isOwner = creatorId && creatorId === req.user._id.toString();
-
-    if (!canViewAll && !isOwner) {
-      return sendResponse(res, 403, false, 'Forbidden: You can only delete your own expenses');
-    }
-
-    await Expense.findByIdAndDelete(req.params.id);
-    await AuditLog.deleteMany({ clientId: req.params.id });
-
-    sendResponse(res, 200, true, 'Expense deleted successfully');
-  } catch (error) {
-    console.error('Error in deleteExpense:', error);
-    sendResponse(res, 500, false, error.message);
-  }
-};
+exports.createExpense = exports.updateExpense = exports.deleteExpense = write(canAccessAllExpenses);
 
 // --- Categories ---
 
@@ -338,11 +196,16 @@ exports.getExpenseSummary = async (req, res) => {
       }
     ]);
 
+    const statusBreakdown = await Expense.aggregate([
+      { $match: matchFilter },
+      { $group: { _id: '$status', total: { $sum: mmkConvert }, count: { $sum: 1 } } }
+    ]);
     const totalExpensesMMK = totalAgg[0]?.total || 0;
 
     sendResponse(res, 200, true, 'Expense summary retrieved successfully', {
       year: targetYear,
       totalExpensesMMK,
+      statusBreakdown,
       monthlyData,
       categoryBreakdown
     });

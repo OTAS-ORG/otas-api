@@ -4,6 +4,10 @@ const expenseController = require('../controllers/expenseController');
 const { protect } = require('../middleware/authMiddleware');
 
 router.use(protect);
+// Only sync to servers with replay protection and the current account permissions.
+router.get('/access', (req, res) => res.json({ success: true, statusCode: 200, data: {
+  role: req.user.role, departments: req.user.departments.map(d => d.name)
+} }));
 
 router.get('/summary', expenseController.getExpenseSummary);
 router.get('/departments', expenseController.getDepartments);

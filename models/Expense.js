@@ -1,6 +1,11 @@
 const mongoose = require('mongoose');
 
 const expenseSchema = new mongoose.Schema({
+  clientExpenseId: String,
+  voucherNumber: String,
+  approvedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+  approvedAt: Date,
+  rejectionReason: String,
   date: { type: Date, default: Date.now },
   description: { type: String, required: true },
   amount: { type: Number, required: true },
@@ -22,6 +27,9 @@ const expenseSchema = new mongoose.Schema({
   reimbursedAt: { type: Date }
 }, { timestamps: true });
 
+expenseSchema.index({ createdBy: 1, clientExpenseId: 1 }, {
+  unique: true, partialFilterExpression: { clientExpenseId: { $type: 'string' } }
+});
 expenseSchema.index({ date: -1 });
 expenseSchema.index({ category: 1 });
 expenseSchema.index({ createdBy: 1 });
