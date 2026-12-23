@@ -109,6 +109,9 @@ async function apply(req, manager, session) {
       if (input[key] !== undefined)
         doc[key] = key === 'clientId' ? input[key] || null : input[key];
     }
+    // Owners can resubmit a corrected expense. A status-only review requires a manager.
+    if (!manager && doc.status === 'Rejected' && !creating)
+      check(doc.isModified(), 403, 'Edit the expense before resubmitting it');
     if (creating)
       doc.voucherNumber =
         'EXP-' + (cid || String(doc._id)).replaceAll('-', '').toUpperCase();

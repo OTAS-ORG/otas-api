@@ -173,6 +173,28 @@ test(
     });
     assert.equal(rejected.rejectionReason, 'Missing receipt');
     await request(user, 'DELETE', url, undefined, {}, 403);
+    const pending = { status: 'Pending' };
+    await request(user, 'PUT', url, pending, {}, 403);
+    await request(user, 'PUT', url, { ...pending, amount: 250 }, {}, 403);
+    const reopened = await request(other, 'PUT', url, pending, {
+      'If-Match': rejected.updatedAt,
+    });
+    assert.equal(reopened.status, 'Pending');
+    assert.equal(reopened.rejectionReason, undefined);
+    const approvedAgain = await request(admin, 'PUT', url, { status: 'Approved' });
+    await request(user, 'PUT', url, pending, {}, 403);
+    await request(admin, 'PUT', url, pending, { 'If-Match': rejected.updatedAt }, 412);
+    const reset = await request(admin, 'PUT', url, pending, {
+      'If-Match': approvedAgain.updatedAt,
+    });
+    assert.equal(reset.status, 'Pending');
+    assert.equal(reset.approvedAt, undefined);
+    assert.equal(reset.approvedBy, undefined);
+    assert.equal(reset.amount, fresh.amount);
+    await request(other, 'PUT', url, {
+      status: 'Rejected',
+      rejectionReason: 'Missing receipt',
+    });
     const resubmitted = await request(user, 'PUT', url, { notes: 'Provided' });
     assert.equal(resubmitted.status, 'Pending');
     assert.equal(resubmitted.rejectionReason, undefined);
@@ -180,6 +202,7 @@ test(
       { _id: fresh._id },
       { $set: { isReimbursedViaPayroll: true } },
     );
+    await request(admin, 'PUT', url, pending, {}, 409);
     await request(admin, 'DELETE', url, undefined, {}, 409);
     await request(other, 'PUT', url, { amount: 800 }, {}, 409);
   },
